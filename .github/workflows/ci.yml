@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    name: lint, types, unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra dev --locked --python 3.12
+      - name: wireguard-tools (for the key interop tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq wireguard-tools
+      - run: make check
+
+  integration:
+    name: namespace integration tests (root)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra dev --locked --python 3.12
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq wireguard-tools nftables iputils-ping
+      - run: make test-integration
+
+  image:
+    name: server image builds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make image
+
+  # dns: added on Day 7, once DNSentinel is vendored into dns/

@@ -1,0 +1,31 @@
+# NetGuard VPN server. Uses the host kernel's WireGuard module.
+#
+#   docker build -f deploy/docker/Dockerfile.server -t netguard-server .
+#   docker run --rm -v netguard-state:/var/lib/netguard netguard-server \
+#       server init --endpoint <PUBLIC_IP>:51820
+#   docker run -d --name netguard --restart unless-stopped \
+#       --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 \
+#       -p 51820:51820/udp -v netguard-state:/var/lib/netguard \
+#       -e NETGUARD_UP_ARGS="--masquerade eth0" netguard-server
+#   docker exec -it netguard netguard peer add phone
+FROM python:3.12-slim
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        wireguard-tools iproute2 nftables \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/netguard
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --no-cache-dir --root-user-action=ignore .
+
+COPY deploy/docker/server-entrypoint.sh /usr/local/bin/server-entrypoint.sh
+RUN chmod +x /usr/local/bin/server-entrypoint.sh
+
+ENV NETGUARD_STATE_DIR=/var/lib/netguard \
+    PYTHONUNBUFFERED=1
+VOLUME /var/lib/netguard
+EXPOSE 51820/udp
+
+ENTRYPOINT ["server-entrypoint.sh"]

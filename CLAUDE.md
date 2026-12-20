@@ -17,6 +17,8 @@ NetGuard is a WireGuard VPN with a MITM detector, a response controller, DNSenti
 ```bash
 make check              # ruff + mypy --strict + unit and replay tests (run before every commit)
 make test-integration   # namespace tests; needs sudo and the WireGuard module
+make test-integration-docker  # same tests in a throwaway privileged container, no sudo needed
+make image             # build the VPN server image (deploy/docker/Dockerfile.server)
 cmake -S dns -B build/dns -G Ninja && cmake --build build/dns && ctest --test-dir build/dns
 docker compose up -d dns
 make lab-up / make lab-run SCENARIO=<name> N=<runs>    # Phase 6 attack lab

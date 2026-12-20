@@ -1,5 +1,7 @@
+import os
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner, Result
 
 from netguard.cli import app
@@ -56,3 +58,17 @@ def test_invalid_peer_name_is_a_clean_error(tmp_path: Path) -> None:
     r = invoke(tmp_path, "peer", "add", "My Phone")
     assert r.exit_code == 1
     assert "invalid peer name" in r.output
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="checks the non-root error")
+def test_server_up_needs_root(tmp_path: Path) -> None:
+    runner.invoke(app, ["--state-dir", str(tmp_path), "server", "init", "--endpoint", "h:1"])
+    r = runner.invoke(app, ["--state-dir", str(tmp_path), "server", "up"])
+    assert r.exit_code == 1
+    assert "needs root" in r.output
+
+
+def test_server_up_refuses_no_apply(tmp_path: Path) -> None:
+    r = invoke(tmp_path, "server", "up")
+    assert r.exit_code == 1
+    assert "--no-apply" in r.output

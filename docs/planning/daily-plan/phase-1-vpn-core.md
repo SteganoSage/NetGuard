@@ -225,7 +225,7 @@ Tests:
 
 **Steps**
 1. Add `deploy/docker/Dockerfile.server`, based on `python:3.12-slim` with `wireguard-tools`, `iproute2` and `nftables`. Run it with `--cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 -p 51820:51820/udp`. The host must have the kernel module.
-2. Add `deploy/systemd/netguard-wg.service` for the Pi: it runs `netguard server up` (`ip link add`, `wg setconf`, addresses, then `sync`).
+2. Add `deploy/systemd/netguard-server.service` for the Pi: it runs `netguard server up` (`ip link add`, `wg set` with the key and port, addresses, then `sync`) and `netguard server monitor`.
 3. On EC2 (t3.micro with Ubuntu 24.04), open UDP 51820 in the security group, deploy, run `peer add phone`, and scan the QR code with the WireGuard app.
 4. Temporary NAT so browsing works before Phase 2: `nft add rule ip nat postrouting ip saddr 10.8.0.0/24 oifname ens5 masquerade`. Phase 2 replaces it.
 

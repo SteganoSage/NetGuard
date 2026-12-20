@@ -1,5 +1,6 @@
 """The ``netguard`` command line."""
 
+import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,12 +12,13 @@ import typer
 
 from netguard._fs import write_file_atomic
 from netguard.errors import NetGuardError
-from netguard.events import JsonlPublisher
+from netguard.events import Event, JsonlPublisher, Source
 from netguard.settings import Settings
+from netguard.vpn.interface import ServerInterface
 from netguard.vpn.monitor import HandshakeTracker
 from netguard.vpn.peers import PeerStore
 from netguard.vpn.render import qr_ascii, qr_png
-from netguard.vpn.server import init_server, load_server
+from netguard.vpn.server import KEY_FILE, init_server, load_server
 from netguard.vpn.service import PeerService
 from netguard.vpn.wg import WgError, WireGuard
 
@@ -142,6 +144,86 @@ def server_sync(ctx: typer.Context) -> None:
         result = svc.sync()
     typer.echo(f"added: {', '.join(result.added) or 'none'}")
     typer.echo(f"removed: {', '.join(result.removed) or 'none'}")
+
+
+def _require_root(command: str) -> None:
+    if os.geteuid() != 0:
+        raise NetGuardError(
+            f"`netguard {command}` changes network interfaces and needs root. "
+            "Use sudo, and pass --state-dir because sudo drops NETGUARD_STATE_DIR: "
+            f"sudo .venv/bin/netguard --state-dir DIR {command}"
+        )
+
+
+@server_app.command("up")
+def server_up(
+    ctx: typer.Context,
+    forward: Annotated[
+        bool, typer.Option(help="Turn on IPv4 forwarding so peers can reach the internet.")
+    ] = False,
+    masquerade: Annotated[
+        str | None,
+        typer.Option(
+            metavar="WAN_IFACE",
+            help="NAT tunnel traffic out of this interface (temporary, until Phase 2's ruleset).",
+        ),
+    ] = None,
+) -> None:
+    """Create and configure the WireGuard interface, then load every active peer."""
+    settings: Settings = ctx.obj
+    with _errors():
+        if not settings.apply:
+            raise NetGuardError("server up changes the live interface; it cannot use --no-apply")
+        _require_root("server up")
+        server, _ = load_server(settings.state_dir)
+        iface = ServerInterface(settings.interface)
+        with _service(settings) as svc:
+            active = svc.peers(include_revoked=False)
+            iface.up(
+                server,
+                settings.state_dir / KEY_FILE,
+                WireGuard(settings.interface),
+                active,
+                forward=forward,
+                masquerade=masquerade,
+            )
+            svc.write_server_config()
+        JsonlPublisher(settings.events_log)(
+            Event(
+                source=Source.VPN,
+                kind="server_up",
+                subject=settings.interface,
+                detail={
+                    "address": f"{server.address}/{server.network.prefixlen}",
+                    "listen_port": server.listen_port,
+                    "peers": len(active),
+                    "forward": forward,
+                    "masquerade": masquerade,
+                },
+            )
+        )
+    typer.echo(
+        f"{settings.interface} is up: {server.address}/{server.network.prefixlen}, "
+        f"UDP {server.listen_port}, {len(active)} peer(s) loaded"
+    )
+    if not forward and masquerade is None:
+        typer.echo(
+            "Note: no --forward/--masquerade, so peers reach the server but not the internet.",
+            err=True,
+        )
+
+
+@server_app.command("down")
+def server_down(ctx: typer.Context) -> None:
+    """Remove the WireGuard interface and NetGuard's NAT table."""
+    settings: Settings = ctx.obj
+    with _errors():
+        _require_root("server down")
+        existed = ServerInterface(settings.interface).down()
+        JsonlPublisher(settings.events_log)(
+            Event(source=Source.VPN, kind="server_down", subject=settings.interface)
+        )
+    typer.echo(f"{settings.interface} removed" if existed else f"{settings.interface} was not up")
 
 
 @server_app.command("monitor")

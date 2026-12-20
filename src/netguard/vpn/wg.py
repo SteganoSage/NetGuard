@@ -10,21 +10,21 @@ drops another peer's session. Later this can move to pyroute2 and netlink.
 
 import re
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
+from pathlib import Path
 
-from netguard.errors import NetGuardError
+from netguard._proc import Runner, ToolError, run_tool
 from netguard.vpn.peers import Peer
 
 IFACE_RE = re.compile(r"^[A-Za-z0-9_=+.-]{1,15}$")
 
-Runner = Callable[..., subprocess.CompletedProcess[str]]
+__all__ = ["IFACE_RE", "Runner", "SyncResult", "WgError", "WireGuard"]
 
 
-class WgError(NetGuardError):
-    def __init__(self, args: Sequence[str], reason: str) -> None:
-        super().__init__(f"`wg {' '.join(args)}` failed: {reason or 'no error output'}")
+class WgError(ToolError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -45,21 +45,20 @@ class WireGuard:
 
     def _run(self, *args: str, stdin: str | None = None) -> str:
         try:
-            res = self._run_fn(
+            return run_tool(
+                self._run_fn,
                 [self._wg, *args],
-                input=stdin,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
+                stdin=stdin,
+                missing_hint="(apt install wireguard-tools)",
             )
-        except FileNotFoundError as e:
-            raise WgError(args, "the wg tool is not installed (apt install wireguard-tools)") from e
-        except subprocess.TimeoutExpired as e:
-            raise WgError(args, "timed out") from e
-        if res.returncode != 0:
-            raise WgError(args, res.stderr.strip())
-        return res.stdout
+        except ToolError as e:
+            raise WgError(e.argv, e.reason) from e
+
+    def configure(self, private_key_file: Path, listen_port: int) -> None:
+        """Set the interface's own key (read from a file, not argv) and UDP port."""
+        self._run(
+            "set", self.iface, "listen-port", str(listen_port), "private-key", str(private_key_file)
+        )
 
     def add_peer(self, public_key: str, tunnel_ip: IPv4Address, psk: str | None = None) -> None:
         """Add or update a peer. Running it twice is harmless."""

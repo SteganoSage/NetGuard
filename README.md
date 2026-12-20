@@ -2,7 +2,7 @@
 
 **A WireGuard VPN that knows when it is needed.** NetGuard watches the local network for man-in-the-middle attacks such as ARP spoofing, rogue DHCP and router advertisements, LLMNR and mDNS poisoning, DNS tampering, TLS interception and SSL stripping. When it sees one, it brings up a WireGuard tunnel with a kill switch and tightens its own DNS resolver, DNSentinel. It reports everything to one local dashboard.
 
-> **Status: in development (Phase 0 of 7).** Anything not yet built is marked *planned*. The results table is filled in only from measured runs. See the [day-by-day plan](docs/planning/daily-plan/README.md) for progress.
+> **Status: in development (Phase 1 of 7).** Anything not yet built is marked *planned*. The results table is filled in only from measured runs. See the [day-by-day plan](docs/planning/daily-plan/README.md) for progress.
 
 ## Architecture
 
@@ -27,8 +27,8 @@ Detection has to run **inside** the LAN, because link-layer attacks such as ARP 
 
 | Component | Path | What it does | Status |
 | --- | --- | --- | --- |
-| Events | `src/netguard/events/` | One event schema (pydantic) and an append-only bus | planned |
-| VPN | `src/netguard/vpn/`, `src/netguard/client/` | Peer manager (keys, IP allocation, configs, QR codes, live revocation), nftables kill switch, leak tests | planned |
+| Events | `src/netguard/events/` | One event schema (pydantic) and an append-only bus | schema and publish done; socket fan-out planned |
+| VPN | `src/netguard/vpn/`, `src/netguard/client/` | Peer manager (keys, IP allocation, configs, QR codes, live revocation), server up/down, nftables kill switch, leak tests | peer manager and server done ([deploy guide](deploy/README.md)); kill switch and leak tests planned |
 | Detector | `src/netguard/detector/` | Plugin detectors over a shared Scapy sniffer, with per-network baselines and an incident engine | planned |
 | Controller | `src/netguard/controller/` | A state machine with hysteresis that drives idempotent, audited actions | planned |
 | Server agent | `src/netguard/agent/` | Runs on the VPN server: vantage views, DNSentinel commands, alert forwarding | planned |
@@ -52,16 +52,19 @@ Detection has to run **inside** the LAN, because link-layer attacks such as ARP 
 
 ## Quick start
 
-*Planned. These commands work only once the phase in brackets is finished.*
+*Commands marked [planned] work only once that phase is finished.*
 
 ```bash
 # Requirements: Linux (or WSL2) with the WireGuard kernel module, Python 3.12, uv, Docker
-make check                         # lint, types, unit and replay tests        [Phase 0]
-docker compose up -d dns           # DNSentinel                                [Phase 0]
-uv run netguard peer add phone     # prints a client config and QR code        [Phase 1]
-uv run netguard test leaks         # canary DNS leak test                      [Phase 2]
-uv run netguard detect run         # start the MITM detector                   [Phase 3]
-make lab-up && make lab-run SCENARIO=arp_spoof_gateway N=30                   # [Phase 6]
+make venv && make check            # lint, types, unit tests
+make test-integration-docker       # real WireGuard in network namespaces (needs Docker)
+sudo .venv/bin/netguard --state-dir /var/lib/netguard server init --endpoint <PUBLIC_IP>:51820
+sudo .venv/bin/netguard --state-dir /var/lib/netguard server up --forward --masquerade eth0
+sudo .venv/bin/netguard --state-dir /var/lib/netguard peer add phone   # config + QR code
+docker compose up -d dns           # DNSentinel                                [planned]
+uv run netguard test leaks         # canary DNS leak test                      [planned]
+uv run netguard detect run         # start the MITM detector                   [planned]
+make lab-up && make lab-run SCENARIO=arp_spoof_gateway N=30                   # [planned]
 ```
 
 ## Documentation
