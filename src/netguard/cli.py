@@ -1,0 +1,263 @@
+"""The ``netguard`` command line."""
+
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from ipaddress import IPv4Network
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from netguard._fs import write_file_atomic
+from netguard.errors import NetGuardError
+from netguard.events import JsonlPublisher
+from netguard.settings import Settings
+from netguard.vpn.monitor import HandshakeTracker
+from netguard.vpn.peers import PeerStore
+from netguard.vpn.render import qr_ascii, qr_png
+from netguard.vpn.server import init_server, load_server
+from netguard.vpn.service import PeerService
+from netguard.vpn.wg import WgError, WireGuard
+
+app = typer.Typer(no_args_is_help=True, help="NetGuard: a WireGuard VPN with MITM detection.")
+server_app = typer.Typer(no_args_is_help=True, help="Set up and manage the VPN server.")
+peer_app = typer.Typer(no_args_is_help=True, help="Add, list and revoke VPN peers (devices).")
+app.add_typer(server_app, name="server")
+app.add_typer(peer_app, name="peer")
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    state_dir: Annotated[
+        Path | None,
+        typer.Option(help="State directory. Default: $NETGUARD_STATE_DIR or /var/lib/netguard."),
+    ] = None,
+    no_apply: Annotated[
+        bool,
+        typer.Option(
+            "--no-apply", help="Update the store and config files only; leave the live wg alone."
+        ),
+    ] = False,
+) -> None:
+    settings = Settings()
+    updates: dict[str, object] = {}
+    if state_dir is not None:
+        updates["state_dir"] = state_dir
+    if no_apply:
+        updates["apply"] = False
+    ctx.obj = settings.model_copy(update=updates)
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    """Show expected failures as one line, not a traceback."""
+    try:
+        yield
+    except NetGuardError as e:
+        typer.secho(f"error: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from e
+
+
+@contextmanager
+def _service(settings: Settings) -> Iterator[PeerService]:
+    server, private = load_server(settings.state_dir)
+    with PeerStore(settings.db_path) as store:
+        yield PeerService(
+            store=store,
+            server=server,
+            server_private_key=private,
+            config_path=settings.server_conf,
+            publish=JsonlPublisher(settings.events_log),
+            wg=WireGuard(settings.interface) if settings.apply else None,
+        )
+
+
+# -- server -------------------------------------------------------------------
+
+
+@server_app.command("init")
+def server_init(
+    ctx: typer.Context,
+    endpoint: Annotated[
+        str, typer.Option(help="Public host:port that clients connect to, e.g. 203.0.113.5:51820.")
+    ],
+    listen_port: Annotated[int, typer.Option(help="UDP port the server listens on.")] = 51820,
+    network: Annotated[str, typer.Option(help="Tunnel network.")] = "10.8.0.0/24",
+    dns: Annotated[
+        list[str] | None, typer.Option(help="DNS server for clients (repeatable).")
+    ] = None,
+    force: Annotated[
+        bool, typer.Option(help="Replace an existing server key (breaks all client configs).")
+    ] = False,
+) -> None:
+    """Create the server key pair and settings."""
+    settings: Settings = ctx.obj
+    with _errors():
+        try:
+            net = IPv4Network(network)
+        except ValueError as e:
+            raise NetGuardError(f"invalid network {network!r}: {e}") from e
+        cfg = init_server(
+            settings.state_dir,
+            endpoint=endpoint,
+            listen_port=listen_port,
+            network=net,
+            client_dns=dns,
+            force=force,
+        )
+    typer.echo(f"Server initialised in {settings.state_dir}")
+    typer.echo(f"  public key : {cfg.public_key}")
+    typer.echo(
+        f"  address    : {cfg.address}/{cfg.network.prefixlen}, listening on {cfg.listen_port}"
+    )
+    typer.echo(f"  endpoint   : {cfg.endpoint}")
+    typer.echo("Next: netguard peer add <name>")
+
+
+@server_app.command("show")
+def server_show(ctx: typer.Context) -> None:
+    """Print the server settings (never the private key)."""
+    settings: Settings = ctx.obj
+    with _errors():
+        cfg, _ = load_server(settings.state_dir)
+    typer.echo(cfg.model_dump_json(indent=2))
+
+
+@server_app.command("render")
+def server_render(ctx: typer.Context) -> None:
+    """Write the server's wg-quick config from the peer store."""
+    settings: Settings = ctx.obj
+    with _errors(), _service(settings) as svc:
+        path = svc.write_server_config()
+    typer.echo(f"Wrote {path}")
+
+
+@server_app.command("sync")
+def server_sync(ctx: typer.Context) -> None:
+    """Make the live interface match the peer store."""
+    settings: Settings = ctx.obj
+    with _errors(), _service(settings) as svc:
+        result = svc.sync()
+    typer.echo(f"added: {', '.join(result.added) or 'none'}")
+    typer.echo(f"removed: {', '.join(result.removed) or 'none'}")
+
+
+@server_app.command("monitor")
+def server_monitor(
+    ctx: typer.Context,
+    interval: Annotated[float, typer.Option(help="Seconds between polls.")] = 10.0,
+    once: Annotated[bool, typer.Option(help="Poll once and exit.")] = False,
+) -> None:
+    """Publish handshake up and down events for each peer."""
+    settings: Settings = ctx.obj
+    wg = WireGuard(settings.interface)
+    publish = JsonlPublisher(settings.events_log)
+    with _errors(), PeerStore(settings.db_path) as store:
+
+        def name_for(pub: str) -> str | None:
+            peer = store.by_public_key(pub)
+            return peer.name if peer else None
+
+        tracker = HandshakeTracker(name_for)
+        try:
+            while True:
+                for event in tracker.update(wg.latest_handshakes(), time.time()):
+                    publish(event)
+                    typer.echo(f"{event.ts:%H:%M:%S} {event.subject} {event.detail['state']}")
+                if once:
+                    break
+                time.sleep(interval)
+        except KeyboardInterrupt:
+            pass
+
+
+# -- peer ---------------------------------------------------------------------
+
+
+@peer_app.command("add")
+def peer_add(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Device name, e.g. phone or laptop.")],
+    psk: Annotated[bool, typer.Option(help="Add a pre-shared key (post-quantum hedge).")] = True,
+    qr: Annotated[bool, typer.Option(help="Print a QR code for the mobile app.")] = True,
+    out: Annotated[
+        Path | None, typer.Option(help="Write the client config to this file (mode 0600).")
+    ] = None,
+    png: Annotated[
+        Path | None, typer.Option(help="Write the QR code as a PNG (mode 0600).")
+    ] = None,
+) -> None:
+    """Create a peer and print its client config once."""
+    settings: Settings = ctx.obj
+    with _errors(), _service(settings) as svc:
+        issued = svc.add(name, psk=psk)
+    peer, config = issued.peer, issued.client_config
+
+    typer.secho(f"Added {peer.name} as {peer.tunnel_ip}", fg=typer.colors.GREEN, err=True)
+    if out is not None:
+        write_file_atomic(out, config, mode=0o600)
+        typer.echo(f"Client config written to {out}", err=True)
+    else:
+        typer.echo(config)
+    if png is not None:
+        write_file_atomic(png, qr_png(config), mode=0o600)
+        typer.echo(f"QR code written to {png}", err=True)
+    if qr:
+        typer.echo(qr_ascii(config))
+    typer.secho(
+        "This is the only time the client private key is shown. NetGuard does not store it.",
+        fg=typer.colors.YELLOW,
+        err=True,
+    )
+    if not settings.apply:
+        typer.echo("Not applied to the live interface (--no-apply).", err=True)
+
+
+@peer_app.command("list")
+def peer_list(
+    ctx: typer.Context,
+    all_: Annotated[bool, typer.Option("--all", help="Include revoked peers.")] = False,
+) -> None:
+    """List peers with their tunnel address and last handshake."""
+    settings: Settings = ctx.obj
+    with _errors(), _service(settings) as svc:
+        peers = svc.peers(include_revoked=all_)
+    handshakes: dict[str, int] = {}
+    if settings.apply:
+        try:
+            handshakes = WireGuard(settings.interface).latest_handshakes()
+        except WgError:
+            pass  # interface down or wg missing: show the store only
+    now = time.time()
+    rows = [("NAME", "TUNNEL IP", "STATUS", "CREATED", "LAST HANDSHAKE")]
+    for p in peers:
+        last = handshakes.get(p.public_key, 0)
+        rows.append(
+            (
+                p.name,
+                str(p.tunnel_ip),
+                "active" if p.active else "revoked",
+                f"{p.created_at:%Y-%m-%d %H:%M}",
+                f"{int(now - last)}s ago" if last else "-",
+            )
+        )
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        typer.echo("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip())
+
+
+@peer_app.command("revoke")
+def peer_revoke(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Peer to revoke.")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Cut a peer off immediately. Its tunnel address is never reused."""
+    settings: Settings = ctx.obj
+    if not yes:
+        typer.confirm(f"Revoke {name}? Its device loses access immediately.", abort=True)
+    with _errors(), _service(settings) as svc:
+        peer = svc.revoke(name)
+    typer.echo(f"Revoked {peer.name} ({peer.tunnel_ip})")

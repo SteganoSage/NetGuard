@@ -1,0 +1,14 @@
+[Interface]
+PrivateKey = {{ client_private_key }}
+Address = {{ peer.tunnel_ip }}/32
+DNS = {{ server.client_dns | join(", ") }}
+MTU = {{ server.mtu }}
+
+[Peer]
+PublicKey = {{ server.public_key }}
+{% if peer.psk %}
+PresharedKey = {{ peer.psk }}
+{% endif %}
+Endpoint = {{ server.endpoint }}
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25

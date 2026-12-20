@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+
+# NetGuard runtime state (keys, peer database, event log)
+.state/
+*.key
+*.db
+events.jsonl
+
+# Packet captures: only lab fixtures and evidence are committed
+*.pcap
+*.pcapng
+!tests/fixtures/pcap/**/*.pcap
+!docs/evidence/*.pcap
+
+# Frontend
+node_modules/
+dashboard/dist/
+
+# Secrets
+.env
+.env.*
+
+# Editors and OS
+.vscode/
+.idea/
+*:Zone.Identifier
+.DS_Store
