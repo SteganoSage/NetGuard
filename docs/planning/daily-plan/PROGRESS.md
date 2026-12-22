@@ -24,4 +24,6 @@ Tick a day only when its **Check** passes. Mark skipped or partial days as such.
 | 13 CLI | done (2026-12-20) | `server init/show/up/down/render/sync/monitor`, `peer add/list/revoke`. Decision: no `peer qr` (the client key is never stored) |
 | 14 Handshake events | done (2026-12-20) | `HandshakeTracker`; the integration test sees `phone up` from a real handshake |
 | 15 Namespace integration test | done (2026-12-20) | 6 tests: tunnel ping, handshake event, revoke cuts off, live add with 0% loss, idempotent up/down, NAT table. Run with `make test-integration-docker` (no sudo) or `make test-integration` |
-| 16 Deployment and phone | partial | Docker image (smoke-tested locally: up, live add, NAT, clean stop), systemd unit, [deploy/README.md](../../../deploy/README.md). **To do (you):** deploy to EC2 and the real phone check |
+| 16 Deployment and phone | done (2026-12-23) | Deployed on EC2 with the Docker image; a real phone joined by QR code and browsed through the server (reported by Dhruv). Docker image, systemd unit, [deploy/README.md](../../../deploy/README.md) |
+
+**Phase 1 is done (2026-12-23).** Left over from Phase 0: `BusServer`, vendoring DNSentinel (Day 7), the `dns` CI job and `compose.yaml`.
