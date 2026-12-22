@@ -1,0 +1,24 @@
+# NetGuard development services.
+#
+#   docker compose up -d dns
+#   dig @127.0.0.1 -p 5300 example.com
+#
+# Port 5300, not 53: systemd-resolved usually holds 53 on the host, and 5353 is mDNS.
+services:
+  dns:
+    build:
+      context: ./dns
+      dockerfile: lab/images/dnsentinel/Dockerfile
+    image: netguard/dnsentinel:dev
+    command: ["-c", "/etc/netguard/dnsentinel.yaml"]
+    volumes:
+      - ./dns:/dnsentinel:ro
+      - ./deploy/dns/dnsentinel.dev.yaml:/etc/netguard/dnsentinel.yaml:ro
+      - dns-events:/run/dnsentinel
+    ports:
+      - "127.0.0.1:5300:53/udp"
+      - "127.0.0.1:5300:53/tcp"
+    restart: unless-stopped
+
+volumes:
+  dns-events: {}

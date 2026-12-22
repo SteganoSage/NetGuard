@@ -1,0 +1,95 @@
+# DNSentinel for local development (compose service `dns`, host port 127.0.0.1:5300).
+# Paths are relative to /dnsentinel, where compose mounts dns/ read-only.
+# Phase 2 adds the VPN version: listening on 10.8.0.1 and answering only 10.8.0.0/24.
+
+listen:
+  udp: "0.0.0.0:53"
+  tcp: "0.0.0.0:53"
+  # dot and doh are left out on purpose: no listener without them.
+
+access:
+  allow:
+    - "127.0.0.0/8"
+    - "::1/128"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"     # Docker bridges: queries from the host arrive from the bridge gateway
+    - "192.168.0.0/16"
+  deny_action: refuse
+
+resolver:
+  mode: recursive
+  root_hints: config/named.root
+  qname_minimisation: true
+  edns_buffer: 1232
+  use_0x20: true
+  max_upstream_queries: 30
+  max_referral_depth: 16
+  max_cname_chain: 8
+  query_timeout_ms: 800
+  overall_deadline_ms: 5000
+  spoof_tcp_threshold: 5
+
+cache:
+  max_memory_mb: 64
+  shards: 16
+  min_ttl: 0
+  max_ttl: 86400
+  serve_stale:
+    enabled: true
+    stale_ttl: 30
+    max_stale_age: 86400
+    answer_after_ms: 1800
+  prefetch:
+    enabled: true
+    threshold_pct: 10
+
+policy:
+  blocklists:
+    - config/lists/custom_block.txt   # the big feeds need download_feeds.sh, not run in dev
+  allowlist: config/lists/allow.txt
+  block_response: null_ip
+  block_ttl: 60
+  reload_check_seconds: 60
+  check_cname_chain: true
+  rebinding_protection:
+    enabled: true
+    exempt: [home.arpa, internal, localhost, local, lan, home]
+  dynamic_rules:
+    enabled: true
+    max_rules: 10000
+    max_ttl: 86400
+    response: nxdomain
+
+rate_limit:
+  per_client:
+    qps: 100
+    burst: 200
+    action: drop
+  rrl:
+    responses_per_second: 10
+    slip: 2
+    window_seconds: 1
+    ipv4_prefix: 24
+    ipv6_prefix: 56
+  exempt: []
+
+ml:
+  dga:
+    enabled: true
+    mode: monitor
+    model: models/dga
+    words: config/english_words.txt
+    provider_suffixes: [cloudfront.net, cloudapp.net, global.ssl.fastly.net]
+    threshold: 0
+    cache_size: 100000
+
+telemetry:
+  events:
+    socket: /run/dnsentinel/events.sock   # a named volume, so other containers can read it
+    buffer_kb: 4096
+    max_readers: 8
+    commands: true
+  prometheus:
+    addr: "127.0.0.1:9153"
+  query_log:
+    enabled: false        # dns/ is mounted read-only; the event socket carries every query

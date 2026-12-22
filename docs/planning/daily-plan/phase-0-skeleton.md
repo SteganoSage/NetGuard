@@ -243,7 +243,7 @@ jobs:
       - run: ctest --test-dir build/dns --output-on-failure
 ```
 
-2. Add `compose.yaml` with a `dns` service that builds from `dns/lab/images/dnsentinel`. Mount a `deploy/dns/dnsentinel.dev.yaml` that listens on `0.0.0.0:53` inside the container, and publish it as `127.0.0.1:5353:53/udp` (port 53 on WSL is often taken by `systemd-resolved`).
+2. Add `compose.yaml` with a `dns` service that builds from `dns/lab/images/dnsentinel`. Mount a `deploy/dns/dnsentinel.dev.yaml` that listens on `0.0.0.0:53` inside the container, and publish it as `127.0.0.1:5300:53/udp` (port 53 on WSL is often taken by `systemd-resolved`, and 5353 is mDNS).
 3. Use the rest of the day as buffer for anything left over from Days 5 to 7.
 
-**Check.** CI is green on GitHub, and `docker compose up -d dns && dig @127.0.0.1 -p 5353 example.com +short` returns an address. **Phase 0 is done.**
+**Check.** CI is green on GitHub, and `docker compose up -d dns && dig @127.0.0.1 -p 5300 example.com +short` returns an address. **Phase 0 is done.**

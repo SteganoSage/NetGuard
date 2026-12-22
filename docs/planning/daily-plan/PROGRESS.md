@@ -10,8 +10,8 @@ Tick a day only when its **Check** passes. Mark skipped or partial days as such.
 | 1–4 WireGuard by hand | ? | The tools are installed now; the exercises are yours to do by hand |
 | 5 Repo scaffold | done (2026-12-20) | pyproject, Makefile, ruff, mypy --strict, pytest, `uv.lock` |
 | 6 Events and bus | partial | `Event` schema, `publish()`, `read_events()` done and tested. **To do:** `BusServer` (Unix socket fan-out) |
-| 7 Vendor DNSentinel | not started | Needs the DNSentinel repo URL and the branch merges |
-| 8 CI and compose | partial | `.github/workflows/ci.yml` (check, integration, image), not yet run on GitHub. **To do:** the `dns` CI job and `compose.yaml` (both after Day 7) |
+| 7 Vendor DNSentinel | done (2026-12-23) | `dns-tunneling` @ `8ec622e` as a squashed subtree (side branches not merged, see `dns/PATCHES.md`). In a clean Ubuntu 24.04 container: builds, 437 of 438 ctest tests pass and the last (`ml_python`, 116 tests) passes with numpy + lightgbm installed; 2 end-to-end tests skip by design |
+| 8 CI and compose | partial | `compose.yaml` `dns` service checked: A, AAAA, TCP, NXDOMAIN and caching through `127.0.0.1:5300`. CI has check, integration, image and dns jobs. **To do:** see them green on GitHub |
 
 ## Phase 1: VPN core
 
@@ -26,4 +26,4 @@ Tick a day only when its **Check** passes. Mark skipped or partial days as such.
 | 15 Namespace integration test | done (2026-12-20) | 6 tests: tunnel ping, handshake event, revoke cuts off, live add with 0% loss, idempotent up/down, NAT table. Run with `make test-integration-docker` (no sudo) or `make test-integration` |
 | 16 Deployment and phone | done (2026-12-23) | Deployed on EC2 with the Docker image; a real phone joined by QR code and browsed through the server (reported by Dhruv). Docker image, systemd unit, [deploy/README.md](../../../deploy/README.md) |
 
-**Phase 1 is done (2026-12-23).** Left over from Phase 0: `BusServer`, vendoring DNSentinel (Day 7), the `dns` CI job and `compose.yaml`.
+**Phase 1 is done (2026-12-23).** Left over from Phase 0: `BusServer` (Day 6) and a green CI run on GitHub (Day 8).

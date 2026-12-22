@@ -20,7 +20,7 @@ make test-integration   # namespace tests; needs sudo and the WireGuard module
 make test-integration-docker  # same tests in a throwaway privileged container, no sudo needed
 make image             # build the VPN server image (deploy/docker/Dockerfile.server)
 cmake -S dns -B build/dns -G Ninja && cmake --build build/dns && ctest --test-dir build/dns
-docker compose up -d dns
+docker compose up -d dns   # DNSentinel on 127.0.0.1:5300 (dig @127.0.0.1 -p 5300 example.com)
 make lab-up / make lab-run SCENARIO=<name> N=<runs>    # Phase 6 attack lab
 ```
 
@@ -48,7 +48,7 @@ docs/notes/       design notes written as work goes on
 ## Rules
 
 **DNSentinel (`dns/`)**
-- Never edit files under `dns/` directly. Make changes on the `netguard` branch of the DNSentinel repo, then `git subtree pull --prefix=dns dnsentinel netguard --squash`, and add a row to `dns/PATCHES.md`.
+- Never edit files under `dns/` directly (the one exception is `dns/PATCHES.md`, which NetGuard owns). It is DNSentinel's `dns-tunneling` branch at `8ec622e`, vendored with `git subtree` from the `dnsentinel` remote. Make changes on a `netguard` branch of the DNSentinel repo (created from `dns-tunneling` for the first patch), then `git subtree pull --prefix=dns dnsentinel netguard --squash`, and add a row to `dns/PATCHES.md`.
 - NetGuard adapts to DNSentinel's interfaces. Do not reshape NetGuard around DNSentinel's internals. Only two patches are planned: `--envelope` (Python) and `set_mode` (C++).
 - Check DNSentinel's real socket protocol and field names against its source or `tests/fixtures/dnsentinel/`. Do not guess them.
 

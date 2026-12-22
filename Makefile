@@ -1,7 +1,7 @@
 VENV ?= .venv
 BIN := $(VENV)/bin
 
-.PHONY: venv check lint fmt typecheck test test-integration test-integration-docker image clean
+.PHONY: venv check lint fmt typecheck test test-integration test-integration-docker image dns-test clean
 
 # Uses uv when it is installed, otherwise the standard venv and pip.
 venv:
@@ -38,6 +38,13 @@ test-integration-docker:
 
 image:
 	docker build -f deploy/docker/Dockerfile.server -t netguard-server .
+
+# DNSentinel (vendored in dns/). Needs cmake, ninja, libssl-dev, and numpy + lightgbm
+# for its Python ML tests.
+dns-test:
+	cmake -S dns -B build/dns -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake --build build/dns
+	ctest --test-dir build/dns --output-on-failure -j"$$(nproc)"
 
 clean:
 	rm -rf .mypy_cache .ruff_cache .pytest_cache .hypothesis
