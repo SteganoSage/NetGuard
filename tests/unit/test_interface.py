@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
 from pathlib import Path
 
 import pytest
 
 from netguard._proc import ToolError
 from netguard.errors import NetGuardError
-from netguard.vpn.interface import ServerInterface, nat_ruleset, nat_table
+from netguard.vpn.firewall import FirewallPolicy
+from netguard.vpn.interface import ServerInterface
 from netguard.vpn.peers import Peer
 from netguard.vpn.server import ServerConfig
 from netguard.vpn.wg import WireGuard
@@ -67,16 +68,30 @@ def test_failed_up_leaves_a_pre_existing_interface_alone(tmp_path: Path) -> None
     assert ["ip", "link", "del", "dev", "wg0"] not in run.argvs
 
 
-def test_forward_and_masquerade(tmp_path: Path) -> None:
+def test_forward_and_firewall(tmp_path: Path) -> None:
     run = FakeRunner()
     iface, wg = make(run, tmp_path)
-    iface.up(SERVER, KEY, wg, [], forward=True, masquerade="ens5")
+    iface.up(SERVER, KEY, wg, [], forward=True, firewall=FirewallPolicy(wan="ens5"))
     assert (tmp_path / "ip_forward").read_text() == "1\n"
     argv, script = run.calls[-1]
     assert argv == ["nft", "-f", "/dev/stdin"]
     assert script is not None
+    assert script.startswith("table inet netguard_wg0\ndelete table inet netguard_wg0\n")
     assert 'ip saddr 10.8.0.0/24 oifname "ens5" masquerade' in script
-    assert script.startswith("table ip netguard_nat_wg0\ndelete table ip netguard_nat_wg0\n")
+
+
+def test_no_firewall_leaves_nftables_alone(tmp_path: Path) -> None:
+    run = FakeRunner()
+    iface, wg = make(run, tmp_path)
+    iface.up(SERVER, KEY, wg, [])
+    assert not any(argv[0] == "nft" for argv in run.argvs)
+
+
+def test_failed_firewall_fails_up(tmp_path: Path) -> None:
+    run = FakeRunner(fail="/dev/stdin")
+    iface, wg = make(run, tmp_path)
+    with pytest.raises(ToolError):
+        iface.up(SERVER, KEY, wg, [], firewall=FirewallPolicy())
 
 
 def test_forwarding_error_explains_docker(tmp_path: Path) -> None:
@@ -86,17 +101,7 @@ def test_forwarding_error_explains_docker(tmp_path: Path) -> None:
         iface.up(SERVER, KEY, WireGuard("wg0", run=run), [], forward=True)
 
 
-@pytest.mark.parametrize("wan", ['eth0" accept; #', "a b", "", "x" * 16])
-def test_masquerade_rejects_bad_interface_names(wan: str) -> None:
-    with pytest.raises(NetGuardError):
-        nat_ruleset("t", IPv4Network("10.8.0.0/24"), wan)
-
-
-def test_nat_table_name_is_safe() -> None:
-    assert nat_table("wg-home.1") == "netguard_nat_wg_home_1"
-
-
-def test_down_removes_interface_and_nat(tmp_path: Path) -> None:
+def test_down_removes_interface_and_firewall(tmp_path: Path) -> None:
     run = FakeRunner()
     iface, _ = make(run, tmp_path)
     assert iface.down() is True

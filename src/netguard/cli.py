@@ -19,6 +19,7 @@ from netguard.errors import NetGuardError
 from netguard.events import Event, JsonlPublisher, Source
 from netguard.settings import Settings
 from netguard.vpn.directory import PeerDirectory
+from netguard.vpn.firewall import FirewallPolicy, render_ruleset, table_name
 from netguard.vpn.interface import ServerInterface
 from netguard.vpn.monitor import HandshakeTracker
 from netguard.vpn.peers import PeerStore
@@ -166,25 +167,85 @@ def _require_root(command: str) -> None:
         )
 
 
+WanOption = Annotated[
+    str | None,
+    typer.Option(
+        metavar="IFACE",
+        help="Interface towards the internet: peers' IPv4 traffic is forwarded and "
+        "masqueraded out of it. Without it, peers reach the server only.",
+    ),
+]
+PeerToPeerOption = Annotated[
+    bool, typer.Option("--allow-peer-to-peer", help="Let peers reach each other's tunnel IPs.")
+]
+SshPortOption = Annotated[int, typer.Option(help="SSH port to keep open on the server (0: none).")]
+FilterInputOption = Annotated[
+    bool,
+    typer.Option(
+        help="Drop traffic to the server except WireGuard, SSH, ICMP and DHCP. "
+        "Turn off on a host that serves other things."
+    ),
+]
+
+
+def _policy(wan: str | None, p2p: bool, ssh_port: int, filter_input: bool) -> FirewallPolicy:
+    return FirewallPolicy(
+        wan=wan,
+        allow_peer_to_peer=p2p,
+        filter_input=filter_input,
+        ssh_port=ssh_port or None,
+    )
+
+
+@server_app.command("firewall")
+def server_firewall(
+    ctx: typer.Context,
+    wan: WanOption = None,
+    allow_peer_to_peer: PeerToPeerOption = False,
+    ssh_port: SshPortOption = 22,
+    filter_input: FilterInputOption = True,
+) -> None:
+    """Print the nftables ruleset `server up` would apply, without applying it."""
+    settings: Settings = ctx.obj
+    with _errors():
+        server, _ = load_server(settings.state_dir)
+        text = render_ruleset(
+            server, settings.interface, _policy(wan, allow_peer_to_peer, ssh_port, filter_input)
+        )
+    typer.echo(text, nl=False)
+
+
 @server_app.command("up")
 def server_up(
     ctx: typer.Context,
     forward: Annotated[
         bool, typer.Option(help="Turn on IPv4 forwarding so peers can reach the internet.")
     ] = False,
+    wan: WanOption = None,
+    allow_peer_to_peer: PeerToPeerOption = False,
+    ssh_port: SshPortOption = 22,
+    filter_input: FilterInputOption = True,
+    firewall: Annotated[
+        bool,
+        typer.Option(help="Apply NetGuard's nftables ruleset. Off: leave nftables alone."),
+    ] = True,
     masquerade: Annotated[
-        str | None,
-        typer.Option(
-            metavar="WAN_IFACE",
-            help="NAT tunnel traffic out of this interface (temporary, until Phase 2's ruleset).",
-        ),
+        str | None, typer.Option(hidden=True, help="Old name for --wan (Phase 1).")
     ] = None,
 ) -> None:
-    """Create and configure the WireGuard interface, then load every active peer."""
+    """Create and configure the WireGuard interface, load every active peer, apply the firewall."""
     settings: Settings = ctx.obj
     with _errors():
         if not settings.apply:
             raise NetGuardError("server up changes the live interface; it cannot use --no-apply")
+        if masquerade is not None:
+            if wan is not None and wan != masquerade:
+                raise NetGuardError("--masquerade is the old name for --wan: give only one")
+            typer.echo("Note: --masquerade is now --wan.", err=True)
+            wan = masquerade
+        if wan is not None and not firewall:
+            raise NetGuardError("--wan needs the firewall: the NAT rule is part of the ruleset")
+        policy = _policy(wan, allow_peer_to_peer, ssh_port, filter_input) if firewall else None
         _require_root("server up")
         server, _ = load_server(settings.state_dir)
         iface = ServerInterface(settings.interface)
@@ -196,7 +257,7 @@ def server_up(
                 WireGuard(settings.interface),
                 active,
                 forward=forward,
-                masquerade=masquerade,
+                firewall=policy,
             )
             svc.write_server_config()
         JsonlPublisher(settings.events_log)(
@@ -209,7 +270,9 @@ def server_up(
                     "listen_port": server.listen_port,
                     "peers": len(active),
                     "forward": forward,
-                    "masquerade": masquerade,
+                    "firewall": policy is not None,
+                    "wan": wan,
+                    "peer_to_peer": allow_peer_to_peer,
                 },
             )
         )
@@ -217,16 +280,19 @@ def server_up(
         f"{settings.interface} is up: {server.address}/{server.network.prefixlen}, "
         f"UDP {server.listen_port}, {len(active)} peer(s) loaded"
     )
-    if not forward and masquerade is None:
+    if policy is not None:
         typer.echo(
-            "Note: no --forward/--masquerade, so peers reach the server but not the internet.",
-            err=True,
+            f"firewall: table inet {table_name(settings.interface)}, "
+            f"peers {'may' if allow_peer_to_peer else 'may not'} reach each other, "
+            f"NAT {'out of ' + wan if wan else 'off'}"
         )
+    if wan is None:
+        typer.echo("Note: no --wan, so peers reach the server but not the internet.", err=True)
 
 
 @server_app.command("down")
 def server_down(ctx: typer.Context) -> None:
-    """Remove the WireGuard interface and NetGuard's NAT table."""
+    """Remove the WireGuard interface and NetGuard's firewall table."""
     settings: Settings = ctx.obj
     with _errors():
         _require_root("server down")

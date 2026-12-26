@@ -14,7 +14,7 @@ if [ -n "${NETGUARD_DNS_CONFIG:-}" ]; then
     netguard dns config --out "$NETGUARD_DNS_CONFIG"
 fi
 
-# NETGUARD_UP_ARGS is split into words on purpose, e.g. "--masquerade eth0".
+# NETGUARD_UP_ARGS is split into words on purpose, e.g. "--wan eth0 --ssh-port 2222".
 # shellcheck disable=SC2086
 netguard server up ${NETGUARD_UP_ARGS:-}
 

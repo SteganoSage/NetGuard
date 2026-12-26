@@ -85,12 +85,13 @@ def test_up_is_idempotent_and_down_cleans_up(lab: Lab, tmp_path: Path) -> None:
     assert len(lab.run(lab.srv, "wg", "show", "wg0", "peers").stdout.split()) == 1
 
 
-def test_masquerade_installs_and_removes_the_nat_table(lab: Lab, tmp_path: Path) -> None:
+def test_firewall_installs_and_removes_its_table(lab: Lab, tmp_path: Path) -> None:
     if shutil.which("nft") is None:
         pytest.skip("needs nftables")
     lab.netguard("server", "init", "--endpoint", f"{SERVER_LAN_IP}:51820")
-    lab.netguard("server", "up", "--masquerade", "lo")
-    tables = lab.run(lab.srv, "nft", "list", "tables").stdout
-    assert "netguard_nat_wg0" in tables
+    lab.netguard("server", "up", "--wan", "lo")
+    ruleset = lab.run(lab.srv, "nft", "list", "table", "inet", "netguard_wg0").stdout
+    assert 'oifname "lo" masquerade' in ruleset
+    lab.netguard("server", "up", "--masquerade", "lo")  # the Phase 1 spelling still works
     lab.netguard("server", "down")
-    assert "netguard_nat_wg0" not in lab.run(lab.srv, "nft", "list", "tables").stdout
+    assert "netguard_wg0" not in lab.run(lab.srv, "nft", "list", "tables").stdout

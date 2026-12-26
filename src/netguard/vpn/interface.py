@@ -7,55 +7,26 @@ This is what ``wg-quick up`` does for a server, in steps you can test:
 3. ``ip address replace 10.8.0.1/24 dev wg0``
 4. ``ip link set dev wg0 mtu 1420 up``
 5. add every active peer from the store (``wg set ... peer ...``)
-6. optionally: turn on IPv4 forwarding and masquerade tunnel traffic out of
-   the WAN interface. This NAT is temporary; Phase 2 replaces it with the full
-   nftables ruleset (forwarding policy, peer isolation, MSS clamping).
+6. optionally: turn on IPv4 forwarding
+7. apply the nftables ruleset (``netguard.vpn.firewall``): what peers may
+   reach, peer isolation, NAT out of the WAN interface, MSS clamping
 
 Every step is idempotent, so running ``up`` twice is safe.
 """
 
-import re
 import subprocess
 from collections.abc import Iterable
 from contextlib import suppress
-from ipaddress import IPv4Network
 from pathlib import Path
 
 from netguard._proc import Runner, ToolError, run_tool
 from netguard.errors import NetGuardError
+from netguard.vpn.firewall import FirewallPolicy, apply_script, removal_script
 from netguard.vpn.peers import Peer
 from netguard.vpn.server import ServerConfig
 from netguard.vpn.wg import IFACE_RE, SyncResult, WireGuard
 
 IP_FORWARD = Path("/proc/sys/net/ipv4/ip_forward")
-
-
-def nat_table(iface: str) -> str:
-    return "netguard_nat_" + re.sub(r"[^A-Za-z0-9_]", "_", iface)
-
-
-def nat_ruleset(table: str, network: IPv4Network, wan: str) -> str:
-    """An nft script that replaces the NAT table atomically.
-
-    Declaring the table, deleting it and declaring it again in one ``nft -f``
-    run is the standard idiom: it never fails, whether or not the table exists.
-    """
-    if not IFACE_RE.fullmatch(wan):
-        raise NetGuardError(f"invalid WAN interface name {wan!r}")
-    return (
-        f"table ip {table}\n"
-        f"delete table ip {table}\n"
-        f"table ip {table} {{\n"
-        "    chain postrouting {\n"
-        "        type nat hook postrouting priority srcnat; policy accept;\n"
-        f'        ip saddr {network} oifname "{wan}" masquerade\n'
-        "    }\n"
-        "}\n"
-    )
-
-
-def nat_removal(table: str) -> str:
-    return f"table ip {table}\ndelete table ip {table}\n"
 
 
 class ServerInterface:
@@ -99,8 +70,9 @@ class ServerInterface:
         peers: Iterable[Peer],
         *,
         forward: bool = False,
-        masquerade: str | None = None,
+        firewall: FirewallPolicy | None = None,
     ) -> SyncResult:
+        """Bring the interface up. ``firewall=None`` leaves nftables alone."""
         created = False
         if not self.exists():
             self._ip("link", "add", "dev", self.iface, "type", "wireguard")
@@ -123,20 +95,20 @@ class ServerInterface:
             raise
         if forward:
             self._enable_forwarding()
-        if masquerade is not None:
-            self._nft(nat_ruleset(nat_table(self.iface), server.network, masquerade))
+        if firewall is not None:
+            self._nft(apply_script(server, self.iface, firewall))
         return result
 
     def down(self) -> bool:
-        """Remove the interface and the NAT table. Returns whether the interface existed."""
+        """Remove the interface and NetGuard's ruleset. Returns whether the interface existed."""
         existed = self.exists()
         if existed:
             self._ip("link", "del", "dev", self.iface)
         try:
-            self._nft(nat_removal(nat_table(self.iface)))
+            self._nft(removal_script(self.iface))
         except ToolError as e:
             if "is not installed" not in e.reason:
-                raise  # without nft there can be no NAT table to remove
+                raise  # without nft there can be no ruleset to remove
         return existed
 
     def _enable_forwarding(self) -> None:

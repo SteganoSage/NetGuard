@@ -4,7 +4,7 @@
 #   python3 -m venv /opt/netguard/.venv && /opt/netguard/.venv/bin/pip install /path/to/NetGuard
 #   /opt/netguard/.venv/bin/netguard server init --endpoint <PUBLIC_IP_OR_DNS>:51820
 #   cp netguard-server.service /etc/systemd/system/
-#   echo 'NETGUARD_UP_ARGS=--forward --masquerade eth0' > /etc/netguard/server.env
+#   echo 'NETGUARD_UP_ARGS=--forward --wan eth0' > /etc/netguard/server.env
 #   systemctl daemon-reload && systemctl enable --now netguard-server
 [Unit]
 Description=NetGuard WireGuard VPN server

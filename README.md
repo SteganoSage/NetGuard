@@ -28,7 +28,7 @@ Detection has to run **inside** the LAN, because link-layer attacks such as ARP 
 | Component | Path | What it does | Status |
 | --- | --- | --- | --- |
 | Events | `src/netguard/events/` | One event schema (pydantic) and an append-only bus | schema and publish done; socket fan-out planned |
-| VPN | `src/netguard/vpn/`, `src/netguard/client/` | Peer manager (keys, IP allocation, configs, QR codes, live revocation), server up/down, nftables kill switch, leak tests | peer manager and server done ([deploy guide](deploy/README.md)); kill switch and leak tests planned |
+| VPN | `src/netguard/vpn/`, `src/netguard/client/` | Peer manager (keys, IP allocation, configs, QR codes, live revocation), server up/down, nftables kill switch, leak tests | peer manager, server and server firewall done ([deploy guide](deploy/README.md)); client kill switch and leak tests planned |
 | Detector | `src/netguard/detector/` | Plugin detectors over a shared Scapy sniffer, with per-network baselines and an incident engine | planned |
 | Controller | `src/netguard/controller/` | A state machine with hysteresis that drives idempotent, audited actions | planned |
 | Server agent | `src/netguard/agent/` | Runs on the VPN server: vantage views, DNSentinel commands, alert forwarding | planned |
@@ -59,7 +59,7 @@ Detection has to run **inside** the LAN, because link-layer attacks such as ARP 
 make venv && make check            # lint, types, unit tests
 make test-integration-docker       # real WireGuard in network namespaces (needs Docker)
 sudo .venv/bin/netguard --state-dir /var/lib/netguard server init --endpoint <PUBLIC_IP>:51820
-sudo .venv/bin/netguard --state-dir /var/lib/netguard server up --forward --masquerade eth0
+sudo .venv/bin/netguard --state-dir /var/lib/netguard server up --forward --wan eth0
 sudo .venv/bin/netguard --state-dir /var/lib/netguard peer add phone   # config + QR code
 docker compose up -d dns           # DNSentinel                                [planned]
 uv run netguard test leaks         # canary DNS leak test                      [planned]

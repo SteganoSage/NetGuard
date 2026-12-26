@@ -22,7 +22,7 @@ services:
     ports:
       - "51820:51820/udp"
     environment:
-      NETGUARD_UP_ARGS: ${NETGUARD_UP_ARGS:---masquerade eth0}
+      NETGUARD_UP_ARGS: ${NETGUARD_UP_ARGS:---wan eth0}
       NETGUARD_DNS_CONFIG: /etc/netguard/dns/dnsentinel.yaml
     volumes:
       - netguard-state:/var/lib/netguard   # server.key: never mounted into dns
