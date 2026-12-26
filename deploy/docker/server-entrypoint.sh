@@ -1,10 +1,17 @@
 #!/bin/sh
 # With arguments: run that netguard command (e.g. `server init ...`, `peer add phone`).
-# Without: bring wg0 up, publish handshake events until stopped, then take wg0 down.
+# Without: render DNSentinel's config if asked, bring wg0 up, publish handshake
+# events until stopped, then take wg0 down.
 set -eu
 
 if [ "$#" -gt 0 ]; then
     exec netguard "$@"
+fi
+
+# With NETGUARD_DNS_CONFIG set (deploy/server/compose.yaml), write DNSentinel's
+# config there first. It goes to its own volume, so DNSentinel never sees server.key.
+if [ -n "${NETGUARD_DNS_CONFIG:-}" ]; then
+    netguard dns config --out "$NETGUARD_DNS_CONFIG"
 fi
 
 # NETGUARD_UP_ARGS is split into words on purpose, e.g. "--masquerade eth0".

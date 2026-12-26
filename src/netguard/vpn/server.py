@@ -40,7 +40,8 @@ class ServerConfig(BaseModel):
     public_key: str
     listen_port: int = Field(default=51820, ge=1, le=65535)
     network: IPv4Network = DEFAULT_NETWORK
-    client_dns: list[str] = Field(default_factory=lambda: ["1.1.1.1"], min_length=1)
+    client_dns: list[str] = Field(default_factory=list)
+    """DNS servers for clients. Empty: the server's own tunnel address, where DNSentinel runs."""
     mtu: int = Field(default=1420, ge=1280, le=1500)
 
     @field_validator("endpoint")
@@ -87,6 +88,10 @@ class ServerConfig(BaseModel):
     def address(self) -> IPv4Address:
         return server_address(self.network)
 
+    @property
+    def dns_servers(self) -> list[str]:
+        return self.client_dns or [str(self.address)]
+
 
 def init_server(
     state_dir: Path,
@@ -111,7 +116,7 @@ def init_server(
             public_key=public_key(private),
             listen_port=listen_port,
             network=network,
-            client_dns=client_dns or ["1.1.1.1"],
+            client_dns=client_dns or [],
         )
     except ValueError as e:
         raise ServerError(str(e)) from e

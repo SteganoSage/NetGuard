@@ -27,3 +27,11 @@ Tick a day only when its **Check** passes. Mark skipped or partial days as such.
 | 16 Deployment and phone | done (2026-12-23) | Deployed on EC2 with the Docker image; a real phone joined by QR code and browsed through the server (reported by Dhruv). Docker image, systemd unit, [deploy/README.md](../../../deploy/README.md) |
 
 **Phase 1 is done (2026-12-23).** Left over from Phase 0: `BusServer` (Day 6) and a green CI run on GitHub (Day 8).
+
+## Phase 2: DNS and kill switch
+
+| Day | Status | Notes |
+| --- | --- | --- |
+| 17 Kill switch by hand | ? | By-hand exercise, yours to do |
+| 18 IPv6 leak, event socket | partial | Event socket captured from a real DNSentinel: `tests/fixtures/dnsentinel/stream.jsonl` (11 lines: replies, queries, a dynamic-rule block, a DGA score in monitor mode) and `commands.md`. The socket is mode 0600 and owned by DNSentinel's user (root in its container), so readers run as root in the `vpn` container. `netguard dns watch` replaces `watch_dns_events.py`. **To do (by hand):** the IPv6 leak exercise and its note |
+| 19 Resolver wiring, attribution | done locally (2026-12-23) | `netguard dns config` renders DNSentinel's config from `server.json` (listens on `10.8.0.1:53`, allows `10.8.0.0/24` only, metrics on `127.0.0.1:9153`). Client configs default to `DNS = 10.8.0.1` (goldens updated on purpose). `PeerDirectory`, `EventSocket` (async reader and commands), `netguard dns watch/ping`. `deploy/server/compose.yaml`: `dns` uses `network_mode: service:vpn` instead of the plan's `network_mode: host`, because `wg0` lives in the `vpn` container's namespace. Checked in throwaway containers: a WireGuard client joined as `phone` and resolved through the tunnel, `dns watch` named each query `phone`, and DNSentinel followed a `vpn` restart. **To do:** the same check on EC2 with the real phone |

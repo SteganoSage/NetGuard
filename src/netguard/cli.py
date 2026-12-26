@@ -1,5 +1,6 @@
 """The ``netguard`` command line."""
 
+import asyncio
 import os
 import time
 from collections.abc import Iterator
@@ -11,9 +12,13 @@ from typing import Annotated
 import typer
 
 from netguard._fs import write_file_atomic
+from netguard.dns.attribution import PeerQuery, tag
+from netguard.dns.client import DEFAULT_SOCKET, EventSocket
+from netguard.dns.config import DEFAULT_BLOCKLISTS, render_dnsentinel_config
 from netguard.errors import NetGuardError
 from netguard.events import Event, JsonlPublisher, Source
 from netguard.settings import Settings
+from netguard.vpn.directory import PeerDirectory
 from netguard.vpn.interface import ServerInterface
 from netguard.vpn.monitor import HandshakeTracker
 from netguard.vpn.peers import PeerStore
@@ -25,8 +30,10 @@ from netguard.vpn.wg import WgError, WireGuard
 app = typer.Typer(no_args_is_help=True, help="NetGuard: a WireGuard VPN with MITM detection.")
 server_app = typer.Typer(no_args_is_help=True, help="Set up and manage the VPN server.")
 peer_app = typer.Typer(no_args_is_help=True, help="Add, list and revoke VPN peers (devices).")
+dns_app = typer.Typer(no_args_is_help=True, help="DNSentinel, the VPN's resolver.")
 app.add_typer(server_app, name="server")
 app.add_typer(peer_app, name="peer")
+app.add_typer(dns_app, name="dns")
 
 
 @app.callback()
@@ -88,7 +95,11 @@ def server_init(
     listen_port: Annotated[int, typer.Option(help="UDP port the server listens on.")] = 51820,
     network: Annotated[str, typer.Option(help="Tunnel network.")] = "10.8.0.0/24",
     dns: Annotated[
-        list[str] | None, typer.Option(help="DNS server for clients (repeatable).")
+        list[str] | None,
+        typer.Option(
+            help="DNS server for clients (repeatable). Default: the server's tunnel address, "
+            "where DNSentinel answers."
+        ),
     ] = None,
     force: Annotated[
         bool, typer.Option(help="Replace an existing server key (breaks all client configs).")
@@ -343,3 +354,119 @@ def peer_revoke(
     with _errors(), _service(settings) as svc:
         peer = svc.revoke(name)
     typer.echo(f"Revoked {peer.name} ({peer.tunnel_ip})")
+
+
+# -- dns ----------------------------------------------------------------------
+
+SocketOption = Annotated[Path, typer.Option("--socket", help="DNSentinel's event socket.")]
+
+
+@dns_app.command("config")
+def dns_config(
+    ctx: typer.Context,
+    out: Annotated[
+        Path | None, typer.Option(help="Write the config here instead of printing it.")
+    ] = None,
+    events_socket: Annotated[
+        str, typer.Option(help="Where DNSentinel creates its event socket.")
+    ] = str(DEFAULT_SOCKET),
+    blocklist: Annotated[
+        list[str] | None,
+        typer.Option(help="Blocklist path, relative to DNSentinel's directory (repeatable)."),
+    ] = None,
+    dga_allowlist: Annotated[
+        str | None, typer.Option(help="Domains the DGA model must never flag.")
+    ] = None,
+) -> None:
+    """Render DNSentinel's config: listen on the tunnel address, serve VPN peers only."""
+    settings: Settings = ctx.obj
+    with _errors():
+        server, _ = load_server(settings.state_dir)
+        text = render_dnsentinel_config(
+            server,
+            events_socket=events_socket,
+            blocklists=blocklist or DEFAULT_BLOCKLISTS,
+            dga_allowlist=dga_allowlist,
+        )
+    if out is None:
+        typer.echo(text, nl=False)
+        return
+    # 0644: DNSentinel may run as another user, and the file holds nothing secret.
+    write_file_atomic(out, text, mode=0o644)
+    typer.echo(f"Wrote {out} (DNSentinel on {server.address}:53 for {server.network})", err=True)
+
+
+@dns_app.command("ping")
+def dns_ping(socket: SocketOption = DEFAULT_SOCKET) -> None:
+    """Check that DNSentinel answers commands on its event socket."""
+
+    async def ping() -> float:
+        async with EventSocket(socket) as es:
+            start = time.monotonic()
+            await es.ping()
+            return time.monotonic() - start
+
+    with _errors():
+        took = asyncio.run(ping())
+    typer.echo(f"DNSentinel answered on {socket} in {took * 1000:.1f} ms")
+
+
+def _format_query(pq: PeerQuery) -> str:
+    q = pq.query
+    parts = [
+        f"{q.ts.astimezone():%H:%M:%S}",
+        pq.label,
+        q.qtype,
+        q.qname,
+        q.rcode,
+        f"{q.latency_us / 1000:.0f}ms",
+    ]
+    if q.dga is not None:
+        parts.append(f"dga={q.dga:.2f}")
+    if q.blocked:
+        parts.append(f"BLOCKED ({q.action}{': ' + q.rule if q.rule else ''})")
+    return "  ".join(parts)
+
+
+@dns_app.command("watch")
+def dns_watch(
+    ctx: typer.Context,
+    socket: SocketOption = DEFAULT_SOCKET,
+    count: Annotated[int, typer.Option(help="Stop after this many queries (0: never).")] = 0,
+    json_: Annotated[bool, typer.Option("--json", help="Print DNSentinel's JSON lines.")] = False,
+) -> None:
+    """Print each query DNSentinel answers, with the peer that sent it."""
+    settings: Settings = ctx.obj
+
+    async def watch(directory: PeerDirectory | None) -> int:
+        seen = 0
+        async with EventSocket(socket) as es:
+            async for query in es.events():
+                if json_:
+                    typer.echo(query.model_dump_json(exclude_none=True))
+                else:
+                    typer.echo(_format_query(tag(query, directory)))
+                seen += 1
+                if count and seen >= count:
+                    break
+            if es.dropped_upstream or es.dropped_locally:
+                typer.echo(
+                    f"dropped: {es.dropped_upstream} by DNSentinel, "
+                    f"{es.dropped_locally} here (reader too slow)",
+                    err=True,
+                )
+        return seen
+
+    with _errors():
+        # Without a peer store (e.g. watching the dev resolver) queries show raw addresses.
+        if not settings.db_path.exists():
+            store = None
+        else:
+            store = PeerStore(settings.db_path)
+        try:
+            asyncio.run(watch(PeerDirectory(store) if store else None))
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if store is not None:
+                store.close()

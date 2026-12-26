@@ -1,0 +1,11 @@
+{"type":"reply","op":"ping","ok":true}
+{"type":"reply","op":"add_rule","ok":true,"id":1,"ttl":120,"renewed":false}
+{"type":"reply","op":"list_rules","ok":true,"rules":[{"id":1,"domain":"blocked.netguard.test","client":"172.16.0.0/12","expires_in":119,"added":1797971587,"reason":"fixture","score":0.9,"source":"netguard-fixture","hits":0}]}
+{"type":"reply","op":"nope","ok":false,"error":"unknown op (add_rule, remove_rule, list_rules, ping)"}
+{"type":"query","timestamp":1797971591.121394,"client":"172.18.0.1","transport":"udp","qname":"example.com","qtype":"A","rcode":"NOERROR","answers":2,"response_size":72,"latency_us":384035,"action":"answer","dga":0.000794}
+{"type":"query","timestamp":1797971591.528515,"client":"172.18.0.1","transport":"udp","qname":"example.com","qtype":"AAAA","rcode":"NOERROR","answers":1,"response_size":68,"latency_us":11993,"action":"answer","dga":0.000794}
+{"type":"query","timestamp":1797971591.559315,"client":"172.18.0.1","transport":"tcp","qname":"github.com","qtype":"A","rcode":"NOERROR","answers":1,"response_size":55,"latency_us":202187,"action":"answer","dga":0.000974}
+{"type":"query","timestamp":1797971591.768629,"client":"172.18.0.1","transport":"udp","qname":"no-such-name-netguard.example.com","qtype":"A","rcode":"NXDOMAIN","answers":0,"response_size":124,"latency_us":13173,"action":"answer","dga":0.000794}
+{"type":"query","timestamp":1797971591.799518,"client":"172.18.0.1","transport":"udp","qname":"blocked.netguard.test","qtype":"A","rcode":"NXDOMAIN","answers":0,"response_size":50,"latency_us":23,"action":"dynamic_rule","rule":"blocked.netguard.test for 172.16.0.0/12 (fixture, 0.90, rule 1)"}
+{"type":"query","timestamp":1797971591.819994,"client":"172.18.0.1","transport":"udp","qname":"xkqzjvwpthbnmlrfgd.com","qtype":"A","rcode":"NXDOMAIN","answers":0,"response_size":124,"latency_us":148416,"action":"answer","dga":0.996271}
+{"type":"query","timestamp":1797971591.988284,"client":"172.18.0.1","transport":"udp","qname":"example.com","qtype":"TXT","rcode":"NOERROR","answers":2,"response_size":109,"latency_us":18085,"action":"answer","dga":0.000794}

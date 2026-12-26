@@ -2,7 +2,8 @@
 #
 #   docker build -f deploy/docker/Dockerfile.server -t netguard-server .
 #   docker run --rm -v netguard-state:/var/lib/netguard netguard-server \
-#       server init --endpoint <PUBLIC_IP>:51820
+#       server init --endpoint <PUBLIC_IP>:51820 --dns 1.1.1.1
+# With DNSentinel, use deploy/server/compose.yaml instead (see deploy/README.md).
 #   docker run -d --name netguard --restart unless-stopped \
 #       --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 \
 #       -p 51820:51820/udp -v netguard-state:/var/lib/netguard \

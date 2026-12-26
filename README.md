@@ -2,7 +2,7 @@
 
 **A WireGuard VPN that knows when it is needed.** NetGuard watches the local network for man-in-the-middle attacks such as ARP spoofing, rogue DHCP and router advertisements, LLMNR and mDNS poisoning, DNS tampering, TLS interception and SSL stripping. When it sees one, it brings up a WireGuard tunnel with a kill switch and tightens its own DNS resolver, DNSentinel. It reports everything to one local dashboard.
 
-> **Status: in development (Phase 1 of 7).** Anything not yet built is marked *planned*. The results table is filled in only from measured runs. See the [day-by-day plan](docs/planning/daily-plan/README.md) for progress.
+> **Status: in development (Phase 2 of 7).** Anything not yet built is marked *planned*. The results table is filled in only from measured runs. See the [day-by-day plan](docs/planning/daily-plan/README.md) for progress.
 
 ## Architecture
 
@@ -32,7 +32,7 @@ Detection has to run **inside** the LAN, because link-layer attacks such as ARP 
 | Detector | `src/netguard/detector/` | Plugin detectors over a shared Scapy sniffer, with per-network baselines and an incident engine | planned |
 | Controller | `src/netguard/controller/` | A state machine with hysteresis that drives idempotent, audited actions | planned |
 | Server agent | `src/netguard/agent/` | Runs on the VPN server: vantage views, DNSentinel commands, alert forwarding | planned |
-| DNS | `dns/` | [DNSentinel](dns/README.md), vendored as a git subtree; patches are listed in `dns/PATCHES.md` | planned |
+| DNS | `dns/`, `src/netguard/dns/` | [DNSentinel](dns/README.md), vendored as a git subtree (patches in `dns/PATCHES.md`), as the VPN's resolver; NetGuard renders its config and reads its event socket | resolver on `10.8.0.1` with per-peer query attribution done; detector-driven blocking planned |
 | Dashboard | `dashboard/`, `src/netguard/dashboard_api/` | React and FastAPI with Server-Sent Events | planned |
 | Lab | `lab/` | A Docker attack lab, a scenario runner and evaluation scripts | planned |
 | Honeypot | `src/netguard/honeypot/` | SSH, HTTP, Telnet and ARP decoys (optional phase) | planned |

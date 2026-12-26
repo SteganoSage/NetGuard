@@ -1,0 +1,60 @@
+# The NetGuard server: the WireGuard VPN, and DNSentinel answering its peers on 10.8.0.1:53.
+#
+#   cd deploy/server
+#   sudo docker compose build
+#   sudo docker compose run --rm vpn server init --endpoint <PUBLIC_IP>:51820
+#   sudo docker compose up -d
+#   sudo docker compose exec vpn netguard peer add phone
+#   sudo docker compose exec vpn netguard dns watch
+#
+# DNSentinel shares the vpn container's network namespace (network_mode: service:vpn),
+# because wg0 and its address 10.8.0.1 live there. Nothing publishes port 53: only
+# peers inside the tunnel can reach the resolver, and it refuses any other source.
+services:
+  vpn:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.server
+    image: netguard-server
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    ports:
+      - "51820:51820/udp"
+    environment:
+      NETGUARD_UP_ARGS: ${NETGUARD_UP_ARGS:---masquerade eth0}
+      NETGUARD_DNS_CONFIG: /etc/netguard/dns/dnsentinel.yaml
+    volumes:
+      - netguard-state:/var/lib/netguard   # server.key: never mounted into dns
+      - dns-config:/etc/netguard/dns
+      - dns-events:/run/dnsentinel
+    healthcheck:
+      # DNSentinel binds to the wg0 address, so it may only start once wg0 has one.
+      test: ["CMD-SHELL", "ip -4 -o addr show dev wg0 | grep -q inet"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  dns:
+    build:
+      context: ../../dns
+      dockerfile: lab/images/dnsentinel/Dockerfile
+    image: netguard/dnsentinel
+    command: ["-c", "/etc/netguard/dns/dnsentinel.yaml"]
+    network_mode: "service:vpn"
+    depends_on:
+      vpn:
+        condition: service_healthy
+        restart: true   # a new vpn container means a new namespace: follow it
+    volumes:
+      - ../../dns:/dnsentinel:ro
+      - dns-config:/etc/netguard/dns:ro
+      - dns-events:/run/dnsentinel
+    restart: unless-stopped
+
+volumes:
+  netguard-state:
+    name: netguard-state   # the same volume the Phase 1 `docker run` used, so peers carry over
+  dns-config: {}
+  dns-events: {}
